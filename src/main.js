@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu';
 import { positionGeometry } from 'three/tsl';
 import { sphUV, wrapped } from './mapping.js';
 
+
 // renderer: draws the scene with the GPU 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
 await renderer.init();                            // ask the browser for a GPU device
@@ -38,6 +39,25 @@ const sky = new THREE.Mesh(
   new THREE.SphereGeometry(15000, 64, 32),          // radius 15 km < far (20 km)
   new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false })
 );
+
+// ── S3: the star — a directional light: only its direction matters ──
+const star = new THREE.DirectionalLight(0xfff4e0, 3.0);   // warm white
+star.position.set(1, 0.4, 0.6);   // light comes from the right, a bit above and from behind us
+scene.add(star);
+scene.add(new THREE.AmbientLight(0x334466, 0.15));         // faint fill: night side not pure black
+
+// ── T2: the target planet, spherical mapping from its OWN (object-space) position ──
+const PLANET_R = 400;                                      // radius in metres
+const planet = new THREE.Mesh(
+  new THREE.SphereGeometry(PLANET_R, 128, 64),
+  new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0 })   // lit: PBR
+);
+
+planet.material.colorNode = wrapped(colourTexture('textures/2k_neptune.jpg'),
+                                    sphUV(positionGeometry.normalize()));
+planet.position.set(0, 0, -6000);  //// 6 km ahead, along −z
+scene.add(planet);
+
 // direction from the sphere's centre → (u, v) → the star picture, seam-safe
 sky.material.colorNode = wrapped(colourTexture('textures/2k_stars_milky_way.jpg'),
                                  sphUV(positionGeometry.normalize()));
@@ -50,7 +70,9 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, (now - last) / 1000); // seconds since last frame, at most 0.05
   last = now;
   sky.position.copy(camera.position);   // the sky follows us: it is "infinitely far"
-  camera.rotation.y += 0.05 * dt;       // TEMPORARY: turn slowly to see the whole sky
+  // camera.rotation.y += 0.05 * dt;       // TEMPORARY: turn slowly to see the whole sky
+  planet.rotation.y += 0.03 * dt;                          // the planet turns slowly
+  if (camera.position.z > -5200) camera.position.z -= 300 * dt;   // TEMPORARY: fly to the planet
   renderer.render(scene, camera);
 });
 console.log('Space Racer: renderer ready');
