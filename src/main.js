@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { positionGeometry } from 'three/tsl';
 import { sphUV, wrapped } from './mapping.js';
+import { makeShip } from './ship.js';
 
 
 // renderer: draws the scene with the GPU 
@@ -55,8 +56,28 @@ const planet = new THREE.Mesh(
 
 planet.material.colorNode = wrapped(colourTexture('textures/2k_neptune.jpg'),
                                     sphUV(positionGeometry.normalize()));
-planet.position.set(0, 0, -6000);  //// 6 km ahead, along −z
+planet.position.set(0, 0, -8000);  //// 8 km ahead, along −z, fixed does not move, the ship moves
 scene.add(planet);
+
+// ── S1: the ship (scene graph) ──
+const ship = makeShip();
+scene.add(ship.root);
+
+// ── keyboard: key[name] is true while that key is held down (as in Week 9's run()) ──
+const key = {};
+addEventListener('keydown', e => {
+  key[e.key.toLowerCase()] = true;
+  if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();   // do not scroll the page
+});
+addEventListener('keyup', e => { key[e.key.toLowerCase()] = false; });
+
+// ── G1: flight constants (metres, seconds) ──
+const MIN_SPEED = 45, MAX_SPEED = 120;   // forward speed never reaches 0
+const ACCEL = 30;                        // m/s gained per second with W
+const STEER = 25;                        // sideways / vertical speed, m/s
+const LIMIT_X = 60, LIMIT_Y = 35;        // the corridor the ship stays in
+let speed = 60;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // direction from the sphere's centre → (u, v) → the star picture, seam-safe
 sky.material.colorNode = wrapped(colourTexture('textures/2k_stars_milky_way.jpg'),
@@ -69,10 +90,33 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000); // seconds since last frame, at most 0.05
   last = now;
-  sky.position.copy(camera.position);   // the sky follows us: it is "infinitely far"
+  // sky.position.copy(camera.position);   // the sky follows us: it is "infinitely far" --> moved to below
   // camera.rotation.y += 0.05 * dt;       // TEMPORARY: turn slowly to see the whole sky
   planet.rotation.y += 0.03 * dt;                          // the planet turns slowly
-  if (camera.position.z > -5200) camera.position.z -= 300 * dt;   // TEMPORARY: fly to the planet
-  renderer.render(scene, camera);
+  // if (camera.position.z > -5200) camera.position.z -= 300 * dt;   // TEMPORARY: fly to the planet
+    // ── G1: move the ship ──
+  const sx = (key.arrowright ? 1 : 0) - (key.arrowleft ? 1 : 0);   // −1, 0 or +1
+  const sy = (key.arrowup ? 1 : 0) - (key.arrowdown ? 1 : 0);
+  if (key.w) speed += ACCEL * dt;
+  if (key.s) speed -= ACCEL * dt;
+  speed = clamp(speed, MIN_SPEED, MAX_SPEED);
+  document.title = `${speed.toFixed(0)} m/s`;   // TEMPORARY: show the speed in the tab title
+
+  const p = ship.root.position;
+  p.x = clamp(p.x + sx * STEER * dt, -LIMIT_X, LIMIT_X);
+  p.y = clamp(p.y + sy * STEER * dt, -LIMIT_Y, LIMIT_Y);
+  p.z -= speed * dt;                                     // always towards the planet
+
+  // bank into the turn and pitch a little, smoothly (Week 9's 1 − e^(−6 dt))
+  const k = 1 - Math.exp(-6 * dt);
+  ship.root.rotation.z += (-sx * 0.6 - ship.root.rotation.z) * k;
+  ship.root.rotation.x += ( sy * 0.25 - ship.root.rotation.x) * k;
+  ship.update(now / 1000, (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
+
+  // TEMPORARY camera: 12 m behind, 3 m above (the Bézier chase camera comes on Tuesday)
+  camera.position.set(p.x, p.y + 3, p.z + 12);
+  camera.lookAt(p.x, p.y, p.z - 10);
+  sky.position.copy(camera.position); //moved from above
+  renderer.render(scene, camera); 
 });
 console.log('Space Racer: renderer ready');
