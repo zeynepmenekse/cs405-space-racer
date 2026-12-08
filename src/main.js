@@ -5,6 +5,8 @@ import { positionGeometry } from 'three/tsl';
 import { sphUV, wrapped } from './mapping.js';
 import { makeShip } from './ship.js';
 import { makeAsteroids } from './asteroids.js';
+import { makeLasers } from './laser.js';
+import { makeExplosions } from './effects.js';
 
 
 // renderer: draws the scene with the GPU 
@@ -80,6 +82,15 @@ const asteroids = makeAsteroids({
 });
 scene.add(asteroids.mesh);
 
+const lasers = makeLasers(scene);
+const explosions = makeExplosions(scene);
+
+// ── game numbers: G4, G5, G6 ──
+const SHIP_R = 3.0;                      // the ship's bounding sphere, metres
+const FIRE_INTERVAL = 0.25;              // at most 4 shots per second
+const INVULN_TIME = 2.0;                 // seconds of invulnerability after a hit
+let lives = 3, score = 0, invuln = 0, fireCooldown = 0;
+
 // ── keyboard: key[name] is true while that key is held down (as in Week 9's run()) ──
 const key = {};
 addEventListener('keydown', e => {
@@ -118,7 +129,7 @@ renderer.setAnimationLoop(() => {
   if (key.w) speed += ACCEL * dt;
   if (key.s) speed -= ACCEL * dt;
   speed = clamp(speed, MIN_SPEED, MAX_SPEED);
-  document.title = `${speed.toFixed(0)} m/s`;   // TEMPORARY: show the speed in the tab title
+  // document.title = `${speed.toFixed(0)} m/s`;   // TEMPORARY: show the speed in the tab title
 
   const p = ship.root.position;
   p.x = clamp(p.x + sx * STEER * dt, -LIMIT_X, LIMIT_X);
@@ -130,6 +141,37 @@ renderer.setAnimationLoop(() => {
   ship.root.rotation.z += (-sx * 0.6 - ship.root.rotation.z) * k;
   ship.root.rotation.x += ( sy * 0.25 - ship.root.rotation.x) * k;
   ship.update(now / 1000, (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
+  
+    // ── G4: laser, with a limited fire rate ──
+  fireCooldown -= dt;
+  if (key[' '] && fireCooldown <= 0) {
+    lasers.fire(p.clone().add(new THREE.Vector3(0, 0, -3)));   // from the ship's nose
+    fireCooldown = FIRE_INTERVAL;
+  }
+  lasers.update(dt, asteroids.rocks, rock => {
+    rock.alive = false;
+    score++;                                     // G6: one point per asteroid destroyed by the laser
+    explosions.spawn(rock.pos, rock.radius);
+  });
+
+  // ── G5: collisions ship ↔ asteroid (bounding spheres) ──
+  if (invuln > 0) {
+    invuln -= dt;
+    ship.root.visible = Math.floor(invuln * 10) % 2 === 0;   // blink 5 times a second
+  } else {
+    ship.root.visible = true;
+    for (const r of asteroids.rocks) {
+      if (r.alive && r.pos.distanceToSquared(p) < (SHIP_R + r.radius) ** 2) {
+        r.alive = false;                         // the asteroid that hit us is destroyed
+        lives--;                                 // and costs one life
+        invuln = INVULN_TIME;
+        explosions.spawn(r.pos, r.radius);
+        break;                                   // at most one hit per frame
+      }
+    }
+  }
+  explosions.update(dt);
+  document.title = `lives ${lives} · score ${score} · ${speed.toFixed(0)} m/s`;   // TEMPORARY (HUD next)
 
   // TEMPORARY camera: 12 m behind, 3 m above (the Bézier chase camera comes on Tuesday)
   camera.position.set(p.x, p.y + 3, p.z + 12);
