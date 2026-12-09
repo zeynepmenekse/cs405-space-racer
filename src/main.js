@@ -91,11 +91,57 @@ const FIRE_INTERVAL = 0.25;              // at most 4 shots per second
 const INVULN_TIME = 2.0;                 // seconds of invulnerability after a hit
 let lives = 3, score = 0, invuln = 0, fireCooldown = 0;
 
+// ── G7 HUD and G8 game states ──
+const hud = document.getElementById('hud');
+const screenEl = document.getElementById('screen');
+const WIN_R = 1.5 * PLANET_R;            // G2: reaching this sphere around the planet wins
+let state = 'start';                     // start | playing | paused | gameover | win
+let gameTime = 0;                        // the game clock (stops when not playing)
+
+const CONTROLS = `<table>
+  <tr><td>← → ↑ ↓</td><td>steer</td></tr>
+  <tr><td>W / S</td><td>faster / slower</td></tr>
+  <tr><td>Space</td><td>fire the laser</td></tr>
+  <tr><td>P</td><td>pause</td></tr>
+  <tr><td>R</td><td>restart</td></tr></table>`;
+
+function showScreen(html) {
+  screenEl.innerHTML = html;
+  screenEl.classList.toggle('hidden', html === '');
+}
+function setState(s) {
+  state = s;
+  if (s === 'start')    showScreen(`<div><h1>CS405 Space Racer</h1>
+    <p>Fly to the planet, destroy asteroids with the laser, keep at least one of your three lives.</p>
+    ${CONTROLS}<p><b>Press Enter to start</b></p></div>`);
+  if (s === 'playing')  showScreen('');
+  if (s === 'paused')   showScreen(`<div><h1>Paused</h1>${CONTROLS}<p>P: continue</p></div>`);
+  if (s === 'gameover') showScreen(`<div><h1>Game over</h1><p>Score: ${score}</p><p>R: play again</p></div>`);
+  if (s === 'win')      showScreen(`<div><h1>You reached the planet!</h1>
+    <p>Score: ${score} · lives left: ${lives}</p><p>R: play again</p></div>`);
+}
+function restart() {                     // R: back to the beginning, without reloading the page
+  ship.root.position.set(0, 0, 0);
+  ship.root.rotation.set(0, 0, 0);
+  ship.root.visible = true;
+  speed = 60; lives = 3; score = 0; invuln = 0; fireCooldown = 0; gameTime = 0;
+  asteroids.reset();
+  lasers.clear();
+  setState('playing');
+}
+setState('start');
+
 // ── keyboard: key[name] is true while that key is held down (as in Week 9's run()) ──
 const key = {};
 addEventListener('keydown', e => {
   key[e.key.toLowerCase()] = true;
   if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();   // do not scroll the page
+  if (e.repeat) return;                  // a held key repeats: act only on the first press
+  const c = e.key.toLowerCase();
+  if (c === 'enter' && state === 'start') setState('playing');
+  else if (c === 'p' && state === 'playing') setState('paused');
+  else if (c === 'p' && state === 'paused') setState('playing');
+  else if (c === 'r' && state !== 'start') restart();
 });
 addEventListener('keyup', e => { key[e.key.toLowerCase()] = false; });
 
@@ -116,7 +162,9 @@ scene.add(sky);
 let last = performance.now();
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const dt = Math.min(0.05, (now - last) / 1000); // seconds since last frame, at most 0.05
+  const realDt = Math.min(0.05, (now - last) / 1000); // seconds since last frame, at most 0.05
+  const dt = state === 'playing' ? realDt : 0;          // the GAME clock: 0 when not playing
+  gameTime += dt;
   last = now;
   // sky.position.copy(camera.position);   // the sky follows us: it is "infinitely far" --> moved to below
   // camera.rotation.y += 0.05 * dt;       // TEMPORARY: turn slowly to see the whole sky
@@ -140,11 +188,11 @@ renderer.setAnimationLoop(() => {
   const k = 1 - Math.exp(-6 * dt);
   ship.root.rotation.z += (-sx * 0.6 - ship.root.rotation.z) * k;
   ship.root.rotation.x += ( sy * 0.25 - ship.root.rotation.x) * k;
-  ship.update(now / 1000, (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
+  ship.update(gameTime, (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
   
     // ── G4: laser, with a limited fire rate ──
   fireCooldown -= dt;
-  if (key[' '] && fireCooldown <= 0) {
+  if (dt > 0 && key[' '] && fireCooldown <= 0) {
     lasers.fire(p.clone().add(new THREE.Vector3(0, 0, -3)));   // from the ship's nose
     fireCooldown = FIRE_INTERVAL;
   }
@@ -158,7 +206,8 @@ renderer.setAnimationLoop(() => {
   if (invuln > 0) {
     invuln -= dt;
     ship.root.visible = Math.floor(invuln * 10) % 2 === 0;   // blink 5 times a second
-  } else {
+  } 
+  else if (dt > 0) {
     ship.root.visible = true;
     for (const r of asteroids.rocks) {
       if (r.alive && r.pos.distanceToSquared(p) < (SHIP_R + r.radius) ** 2) {
@@ -171,7 +220,17 @@ renderer.setAnimationLoop(() => {
     }
   }
   explosions.update(dt);
-  document.title = `lives ${lives} · score ${score} · ${speed.toFixed(0)} m/s`;   // TEMPORARY (HUD next)
+  // document.title = `lives ${lives} · score ${score} · ${speed.toFixed(0)} m/s`;   // TEMPORARY (HUD next)
+
+  // ── G2: win when the ship enters the sphere around the planet; G5: game over at 0 lives ──
+  const toPlanet = p.distanceTo(planet.position);
+  if (state === 'playing' && toPlanet < WIN_R) setState('win');
+  if (state === 'playing' && lives <= 0) setState('gameover');
+
+  // ── G7: HUD, always visible ──
+  hud.innerHTML = `lives ${'♥'.repeat(Math.max(0, lives))}${'♡'.repeat(3 - Math.max(0, lives))}<br>`
+                + `score ${score}<br>`
+                + `planet ${Math.max(0, toPlanet - WIN_R).toFixed(0)} m`;
 
   // TEMPORARY camera: 12 m behind, 3 m above (the Bézier chase camera comes on Tuesday)
   camera.position.set(p.x, p.y + 3, p.z + 12);

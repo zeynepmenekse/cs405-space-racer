@@ -29,12 +29,15 @@ function lumpyRock() {
 }
 
 export function makeAsteroids({ map, normalMap, roughnessMap }, count = 60) {
-  const random = rng(405);
+  // const random = rng(405); //reset ile asterodileri eski konumuna getirebilmek için silindi, aşağıya taşındı
   const material = new THREE.MeshStandardNodeMaterial({ map, normalMap, roughnessMap, metalness: 0 });
   const mesh = new THREE.InstancedMesh(lumpyRock(), material, count);
   mesh.frustumCulled = false;                        // the instances are spread over 7 km
 
   const rocks = [], colour = new THREE.Color();
+  function reset() {
+    const random = rng(405);                       // same seed → the same field every time
+    rocks.length = 0;
   for (let i = 0; i < count; i++) {
     const s = 2 + 7 * random();                      // overall size: 2 … 9 m
     const scale = new THREE.Vector3(s * (0.8 + 0.4 * random()),   // a little different
@@ -57,7 +60,9 @@ export function makeAsteroids({ map, normalMap, roughnessMap }, count = 60) {
     colour.setHSL(0.05 + 0.08 * random(), 0.3 * random(), 0.5 + 0.4 * random());   // brown–grey tints
     mesh.setColorAt(i, colour);                      // per-instance colour attribute
   }
-  mesh.instanceColor.needsUpdate = true;
+  mesh.instanceColor.needsUpdate = true; 
+}
+reset();
 
   const m = new THREE.Matrix4(), turn = new THREE.Quaternion();
   function update(dt) {
@@ -75,5 +80,5 @@ export function makeAsteroids({ map, normalMap, roughnessMap }, count = 60) {
     mesh.instanceMatrix.needsUpdate = true;          // send the new matrices to the GPU
   }
   update(0);
-  return { mesh, rocks, update };
+  return { mesh, rocks, update, reset};
 }
