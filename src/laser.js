@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 const BOLT_SPEED = 600;                          // m/s, much faster than the ship (≤ 120)
 const BOLT_LIFE = 1.5;                           // seconds → range ≈ 900 m
 const geo = new THREE.BoxGeometry(0.15, 0.15, 4);              // a long, thin bolt along z
-const mat = new THREE.MeshBasicNodeMaterial({ color: 0xff3b30 }); // unlit: it glows
+const mat = new THREE.MeshBasicNodeMaterial({color: new THREE.Color(0xff2020).multiplyScalar(6) }); // HDR: the bolt glows (bloom)
 
 export function makeLasers(scene) {
   const bolts = [];

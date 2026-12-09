@@ -1,13 +1,14 @@
 // CS405 Project 2 - Space Racer
 // Adapted from the Week 9 race game (step01.js and run() in lib.js).
 import * as THREE from 'three/webgpu';
-import { positionGeometry } from 'three/tsl';
+import { positionGeometry, pass } from 'three/tsl';
 import { sphUV, wrapped } from './mapping.js';
 import { makeShip } from './ship.js';
 import { makeAsteroids } from './asteroids.js';
 import { makeLasers } from './laser.js';
 import { makeExplosions } from './effects.js';
 import { CameraRig } from './cameraRig.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
 
 
@@ -72,9 +73,55 @@ planet.material.colorNode = wrapped(colourTexture('textures/2k_neptune.jpg'),
 planet.position.set(0, 0, -8000);  //// 8 km ahead, along −z, fixed does not move, the ship moves
 scene.add(planet);
 
+// ── the sky panorama: the star picture + OUR star painted in the direction the directional light comes from.
+// The same picture is used for the sky sphere (T3) and for the ship's reflections (3.3), so the hull reflects
+// exactly the sky you see, and the light visibly comes from the star in the sky (S3).
+function makeSkyTextures(starsUrl, sunDir) {
+  const W = 2048, H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext('2d');
+  const skyMap = new THREE.CanvasTexture(canvas);         // for the sky sphere (sampled with sphUV)
+  const envMap = new THREE.CanvasTexture(canvas);         // the same pixels, as a reflection panorama
+  for (const t of [skyMap, envMap]) t.colorSpace = THREE.SRGBColorSpace;
+  envMap.mapping = THREE.EquirectangularReflectionMapping;
+
+  // direction → pixel: same formula as sphUV and three's equirectUV (canvas y points down)
+  const n = sunDir.clone().normalize();
+  const x = (Math.atan2(n.z, n.x) / (2 * Math.PI) + 0.5) * W;
+  const y = (0.5 - Math.asin(n.y) / Math.PI) * H;
+  const glow = (r, inner, outer) => {
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, inner); gr.addColorStop(1, outer);
+    g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  };
+
+  const img = new Image();
+  img.onload = () => {
+    g.drawImage(img, 0, 0, W, H);                         // the stars
+    g.globalCompositeOperation = 'lighter';               // add light on top
+    glow(300, 'rgba(255, 235, 200, 0.6)', 'rgba(255, 235, 200, 0)');   // the star's halo
+    glow(25,  'rgba(255, 255, 255, 1)',   'rgba(255, 255, 255, 0)');   // the star's disc
+    skyMap.needsUpdate = true;
+    envMap.needsUpdate = true;
+    envMap.needsPMREMUpdate = true;                       // rebuild the blurred reflection levels
+  };
+  img.src = starsUrl;
+  return { sky: skyMap, env: envMap };
+}
+
+const skyTex = makeSkyTextures('textures/2k_stars_milky_way.jpg', star.position);
+
+
 // ── S1: the ship (scene graph) ──
-const ship = makeShip();
+
+const ship = makeShip({
+  map:       colourTexture('textures/ship_color.png'),    // sRGB   (use your real file names / extensions)
+  normalMap: dataTexture('textures/ship_normal.png'),     // linear (data)                                     
+  envMap: skyTex.env,                                      // 3.3: reflects the sky you see
+});
 scene.add(ship.root);
+
 const rig = new CameraRig(camera, ship.root);   // S2: all camera motion along Bézier curves
 
 // ── G3: the asteroid field (instancing; T1 colour + T4 normal map + roughness map) ──
@@ -108,6 +155,8 @@ const CONTROLS = `<table>
   <tr><td>P</td><td>pause</td></tr>
   <tr><td>C</td><td>chase / cockpit view</td></tr>
   <tr><td>G</td><td>God mode: freeze and fly the camera freely (G again: back)</td></tr>
+  <tr><td>V</td><td>ship reflections on / off (environment map)</td></tr>
+  <tr><td>B</td><td>bloom on / off (post-processing)</td></tr>
   <tr><td>R</td><td>restart</td></tr></table>`;
 
 function showScreen(html) {
@@ -142,6 +191,7 @@ function restart() {                     // R: back to the beginning, without re
 setState('start');
 
 // ── keyboard: key[name] is true while that key is held down (as in Week 9's run()) ──
+let reflections = true;                  // 3.3: environment reflections on the ship (V toggles)
 const key = {};
 addEventListener('keydown', e => {
   key[e.key.toLowerCase()] = true;
@@ -155,6 +205,8 @@ addEventListener('keydown', e => {
   else if (c === 'c' && state === 'playing') rig.toggleView();
   else if (c === 'g' && state === 'playing') { rig.startFree(); setState('god'); }
   else if (c === 'g' && state === 'god')     { rig.startReturn(); setState('playing'); }
+  else if (c === 'v') { reflections = !reflections; ship.setReflections(reflections); }
+  else if (c === 'b') { bloomOn = !bloomOn; bloomPass.strength.value = bloomOn ? BLOOM_STRENGTH : 0; }
   
 });
 addEventListener('keyup', e => { key[e.key.toLowerCase()] = false; });
@@ -176,9 +228,18 @@ let vx = 0, vy = 0;                      // sideways and vertical velocity of th
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // direction from the sphere's centre → (u, v) → the star picture, seam-safe
-sky.material.colorNode = wrapped(colourTexture('textures/2k_stars_milky_way.jpg'),
-                                 sphUV(positionGeometry.normalize()));
+sky.material.colorNode = wrapped(skyTex.sky, sphUV(positionGeometry.normalize()));
 scene.add(sky);
+// ── 3.3 multi-pass post-processing: bloom ──
+// pass 1: the scene → an off-screen HDR texture; then: bright pixels (luminance > threshold) are
+// extracted, blurred at 5 sizes (a mip chain of Gaussian blurs) and added back on top of the scene.
+const pipeline = new THREE.RenderPipeline(renderer);
+const scenePass = pass(scene, camera);
+const sceneColor = scenePass.getTextureNode('output');
+const BLOOM_STRENGTH = 0.8;
+const bloomPass = bloom(sceneColor, BLOOM_STRENGTH, 0.4, 0.9);   // strength, radius (0…1), threshold
+pipeline.outputNode = sceneColor.add(bloomPass);
+let bloomOn = true;                      // B toggles it (demo)
 
 // the loop: called before every screen refresh 
 let last = performance.now();
@@ -279,6 +340,6 @@ renderer.setAnimationLoop(() => {
   if (state === 'godReturn' && rig.mode === 'chase') setState('playing');   // back behind the ship → play on
   if (state === 'intro' && rig.mode !== 'intro') setState('playing');   // intro finished → play
   sky.position.copy(camera.position); //moved from above
-  renderer.render(scene, camera); 
+  pipeline.render();
 });
 console.log('Space Racer: renderer ready');
