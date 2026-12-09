@@ -98,7 +98,7 @@ let lives = 3, score = 0, invuln = 0, fireCooldown = 0;
 const hud = document.getElementById('hud');
 const screenEl = document.getElementById('screen');
 const WIN_R = 1.5 * PLANET_R;            // G2: reaching this sphere around the planet wins
-let state = 'start';                     // start | intro | playing | paused | gameover | win
+let state = 'start';                     // start | intro | playing | paused | god | godReturn | gameover | win 
 let gameTime = 0;                        // the game clock (stops when not playing)
 
 const CONTROLS = `<table>
@@ -107,6 +107,7 @@ const CONTROLS = `<table>
   <tr><td>Space</td><td>fire the laser</td></tr>
   <tr><td>P</td><td>pause</td></tr>
   <tr><td>C</td><td>chase / cockpit view</td></tr>
+  <tr><td>G</td><td>God mode: freeze and fly the camera freely (G again: back)</td></tr>
   <tr><td>R</td><td>restart</td></tr></table>`;
 
 function showScreen(html) {
@@ -124,6 +125,7 @@ function setState(s) {
   if (s === 'win')      showScreen(`<div><h1>You reached the planet!</h1>
     <p>Score: ${score} · lives left: ${lives}</p><p>R: play again</p></div>`);
   if (s === 'intro')    showScreen('');
+  if (s === 'god' || s === 'godReturn') showScreen('');   // no overlay: we want to see the frozen scene
 }
 function restart() {                     // R: back to the beginning, without reloading the page
   ship.root.position.set(0, 0, 0);
@@ -151,8 +153,18 @@ addEventListener('keydown', e => {
   else if (c === 'p' && state === 'paused') setState('playing');
   else if (c === 'r' && state !== 'start') restart();
   else if (c === 'c' && state === 'playing') rig.toggleView();
+  else if (c === 'g' && state === 'playing') { rig.startFree(); setState('god'); }
+  else if (c === 'g' && state === 'god')     { rig.startReturn(); setState('playing'); }
+  
 });
 addEventListener('keyup', e => { key[e.key.toLowerCase()] = false; });
+// ── S4: mouse drag turns the free camera (only in God mode) ──
+let dragging = false;
+renderer.domElement.addEventListener('pointerdown', () => { dragging = true; });
+addEventListener('pointerup', () => { dragging = false; });
+addEventListener('pointermove', e => {
+  if (dragging && state === 'god') rig.turnFree(e.movementX, e.movementY);   // pixels moved since the last event
+});
 
 // ── G1: flight constants (metres, seconds) ──
 const MIN_SPEED = 45, MAX_SPEED = 120;   // forward speed never reaches 0
@@ -249,15 +261,22 @@ renderer.setAnimationLoop(() => {
   // ── G7: HUD, always visible ──
   hud.innerHTML = `lives ${'♥'.repeat(Math.max(0, lives))}${'♡'.repeat(3 - Math.max(0, lives))}<br>`
                 + `score ${score}<br>`
-                + `planet ${Math.max(0, toPlanet - WIN_R).toFixed(0)} m`;
+                + `planet ${Math.max(0, toPlanet - WIN_R).toFixed(0)} m`
+                + ((state === 'god' || state === 'godReturn')
+                   ? '<br><b>GOD MODE</b> · drag: look · W A S D: move · Q / E: down / up · Shift: fast · G: back'
+                   : '');
 
   // TEMPORARY camera: 12 m behind, 3 m above (the Bézier chase camera comes on Tuesday)
   // camera.position.set(p.x, p.y + 3, p.z + 12);
   // camera.lookAt(p.x, p.y, p.z - 10);
 
   // ── S2: the camera, along Bézier curves (it moves during the intro, not while paused) ──
-  const camDt = (state === 'playing' || state === 'intro') ? realDt : 0;
-  rig.update(camDt);
+  //const camDt = (state === 'playing' || state === 'intro') ? realDt : 0;
+  //rig.update(camDt);
+  const camDt = (state === 'playing' || state === 'intro' || state === 'godReturn') ? realDt : 0;
+  if (state === 'god') rig.updateFree(realDt, key);      // S4: free camera, real time (game time is frozen)
+  else rig.update(camDt);
+  if (state === 'godReturn' && rig.mode === 'chase') setState('playing');   // back behind the ship → play on
   if (state === 'intro' && rig.mode !== 'intro') setState('playing');   // intro finished → play
   sky.position.copy(camera.position); //moved from above
   renderer.render(scene, camera); 

@@ -18,6 +18,8 @@ const INTRO_TIME = 4;                // seconds
 const CHASE_TIME = 0.35;    // how quickly the chase camera catches up
 const LOOK_TIME = 0.15;           // its look-at point follows faster: the ship stays in frame
 const SWITCH_TIME = 0.8;            // chase ↔ cockpit transition 
+const FREE_SPEED = 30;               // God mode: free camera speed, m/s (Shift: ×4)
+const RETURN_TIME = 1.5;             // God mode off: fly back to the chase position along a Bézier
 
 // (b) one frame of trailing a moving target along a cubic Bézier curve, rebuilt every frame:
 // P0 = where we are; P1 = P0 + v·T/3 keeps our velocity v (C¹, no jerk);
@@ -33,7 +35,7 @@ function trail(pos, vel, target, targetVel, T, dt) {
 export class CameraRig {
   constructor(camera, shipRoot) {
     this.cam = camera; this.ship = shipRoot;
-    this.mode = 'intro';             // intro | chase | toCockpit | cockpit | toChase
+    this.mode = 'intro';             // intro | chase | toCockpit | cockpit | toChase | free | return
     this.t = 0; this.T = 1;          // parameter and duration of the current transition curve
     this.curve = null;               // [P0, P1 (world), P2, P3 (local)]
     this.vel = new THREE.Vector3();  // the camera's velocity, measured each frame (m/s)
@@ -42,6 +44,8 @@ export class CameraRig {
     this.lookVel = new THREE.Vector3();
     this.shipVel = new THREE.Vector3();
     this.prevShip = new THREE.Vector3();
+    this.yaw = 0; this.pitch = 0;        // free camera angles (radians)
+    this.lookFrom = new THREE.Vector3(); // where the camera looked when the return flight started
   }
   local(v) { return v.clone().add(this.ship.position); }   // ship-local offset → world point
 
@@ -67,6 +71,41 @@ export class CameraRig {
       this.startCurve('toCockpit', V(0, 1.5, 3), COCKPIT, SWITCH_TIME);
     else if (this.mode === 'cockpit' || this.mode === 'toCockpit')
       this.startCurve('toChase', V(0, 2.5, 7), CHASE, SWITCH_TIME);
+  }
+
+    // ── S4: God mode ──
+  startFree() {                          // G pressed: keep looking where we look now
+    this.mode = 'free';
+    const d = new THREE.Vector3();
+    this.cam.getWorldDirection(d);       // unit vector the camera looks along
+    this.yaw = Math.atan2(-d.x, -d.z);
+    this.pitch = Math.asin(d.y);
+  }
+  turnFree(dx, dy) {                     // mouse drag, in pixels
+    this.yaw -= dx * 0.003;
+    this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy * 0.003));   // never flip over
+  }
+  updateFree(dt, key) {                  // WASD move, Q/E down/up, Shift faster
+    const cam = this.cam;
+    cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+    cam.getWorldDirection(fwd);
+    right.crossVectors(fwd, cam.up).normalize();
+    const v = FREE_SPEED * (key.shift ? 4 : 1);
+    if (key.w) cam.position.addScaledVector(fwd, v * dt);
+    if (key.s) cam.position.addScaledVector(fwd, -v * dt);
+    if (key.d) cam.position.addScaledVector(right, v * dt);
+    if (key.a) cam.position.addScaledVector(right, -v * dt);
+    if (key.e) cam.position.y += v * dt;
+    if (key.q) cam.position.y -= v * dt;
+    if (dt > 0) this.vel.subVectors(cam.position, this.prev).divideScalar(dt);   // for P1 of the return curve
+    this.prev.copy(cam.position);
+  }
+  startReturn() {                        // G pressed again: Bézier back to the chase position
+    const d = new THREE.Vector3();
+    this.cam.getWorldDirection(d);
+    this.lookFrom.copy(this.cam.position).addScaledVector(d, 20);   // the point we look at now
+    this.startCurve('return', V(0, 8, 30), CHASE, RETURN_TIME);
   }
 
   update(dt) {
@@ -97,7 +136,8 @@ export class CameraRig {
       const [P0, P1, P2, P3] = this.curve;
       bezier(P0, P1, this.local(P2), this.local(P3), this.t, cam.position);
       const k = this.mode === 'toCockpit' ? this.t : 1 - this.t;   // look: ahead → out of the cockpit
-      look.lerpVectors(this.local(CHASE_LOOK), this.local(COCKPIT_LOOK), k);
+      if (this.mode === 'return') look.lerpVectors(this.lookFrom, this.local(CHASE_LOOK), this.t);
+      else look.lerpVectors(this.local(CHASE_LOOK), this.local(COCKPIT_LOOK), k);
       if (this.t >= 1) {
         if (this.mode === 'toCockpit') this.mode = 'cockpit';
         else this.beginChase(look);                       // toChase → chase
