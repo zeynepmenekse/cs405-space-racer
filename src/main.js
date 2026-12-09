@@ -7,6 +7,8 @@ import { makeShip } from './ship.js';
 import { makeAsteroids } from './asteroids.js';
 import { makeLasers } from './laser.js';
 import { makeExplosions } from './effects.js';
+import { CameraRig } from './cameraRig.js';
+
 
 
 // renderer: draws the scene with the GPU 
@@ -73,6 +75,7 @@ scene.add(planet);
 // ── S1: the ship (scene graph) ──
 const ship = makeShip();
 scene.add(ship.root);
+const rig = new CameraRig(camera, ship.root);   // S2: all camera motion along Bézier curves
 
 // ── G3: the asteroid field (instancing; T1 colour + T4 normal map + roughness map) ──
 const asteroids = makeAsteroids({
@@ -95,7 +98,7 @@ let lives = 3, score = 0, invuln = 0, fireCooldown = 0;
 const hud = document.getElementById('hud');
 const screenEl = document.getElementById('screen');
 const WIN_R = 1.5 * PLANET_R;            // G2: reaching this sphere around the planet wins
-let state = 'start';                     // start | playing | paused | gameover | win
+let state = 'start';                     // start | intro | playing | paused | gameover | win
 let gameTime = 0;                        // the game clock (stops when not playing)
 
 const CONTROLS = `<table>
@@ -103,6 +106,7 @@ const CONTROLS = `<table>
   <tr><td>W / S</td><td>faster / slower</td></tr>
   <tr><td>Space</td><td>fire the laser</td></tr>
   <tr><td>P</td><td>pause</td></tr>
+  <tr><td>C</td><td>chase / cockpit view</td></tr>
   <tr><td>R</td><td>restart</td></tr></table>`;
 
 function showScreen(html) {
@@ -119,6 +123,7 @@ function setState(s) {
   if (s === 'gameover') showScreen(`<div><h1>Game over</h1><p>Score: ${score}</p><p>R: play again</p></div>`);
   if (s === 'win')      showScreen(`<div><h1>You reached the planet!</h1>
     <p>Score: ${score} · lives left: ${lives}</p><p>R: play again</p></div>`);
+  if (s === 'intro')    showScreen('');
 }
 function restart() {                     // R: back to the beginning, without reloading the page
   ship.root.position.set(0, 0, 0);
@@ -127,7 +132,10 @@ function restart() {                     // R: back to the beginning, without re
   speed = 60; lives = 3; score = 0; invuln = 0; fireCooldown = 0; gameTime = 0;
   asteroids.reset();
   lasers.clear();
-  setState('playing');
+  vx = 0; vy = 0;
+  // setState('playing');
+  rig.startIntro();
+  setState('intro');
 }
 setState('start');
 
@@ -138,10 +146,11 @@ addEventListener('keydown', e => {
   if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault();   // do not scroll the page
   if (e.repeat) return;                  // a held key repeats: act only on the first press
   const c = e.key.toLowerCase();
-  if (c === 'enter' && state === 'start') setState('playing');
+  if (c === 'enter' && state === 'start') { rig.startIntro(); setState('intro'); }// setState('playing');
   else if (c === 'p' && state === 'playing') setState('paused');
   else if (c === 'p' && state === 'paused') setState('playing');
   else if (c === 'r' && state !== 'start') restart();
+  else if (c === 'c' && state === 'playing') rig.toggleView();
 });
 addEventListener('keyup', e => { key[e.key.toLowerCase()] = false; });
 
@@ -151,6 +160,7 @@ const ACCEL = 30;                        // m/s gained per second with W
 const STEER = 25;                        // sideways / vertical speed, m/s
 const LIMIT_X = 60, LIMIT_Y = 35;        // the corridor the ship stays in
 let speed = 60;
+let vx = 0, vy = 0;                      // sideways and vertical velocity of the ship (m/s)
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // direction from the sphere's centre → (u, v) → the star picture, seam-safe
@@ -166,6 +176,7 @@ renderer.setAnimationLoop(() => {
   const dt = state === 'playing' ? realDt : 0;          // the GAME clock: 0 when not playing
   gameTime += dt;
   last = now;
+  if (state === 'intro') ship.root.position.z -= speed * realDt;   // the ship cruises forward during the fly-in
   // sky.position.copy(camera.position);   // the sky follows us: it is "infinitely far" --> moved to below
   // camera.rotation.y += 0.05 * dt;       // TEMPORARY: turn slowly to see the whole sky
   planet.rotation.y += 0.03 * dt;                          // the planet turns slowly
@@ -180,14 +191,22 @@ renderer.setAnimationLoop(() => {
   // document.title = `${speed.toFixed(0)} m/s`;   // TEMPORARY: show the speed in the tab title
 
   const p = ship.root.position;
-  p.x = clamp(p.x + sx * STEER * dt, -LIMIT_X, LIMIT_X);
-  p.y = clamp(p.y + sy * STEER * dt, -LIMIT_Y, LIMIT_Y);
+  // p.x = clamp(p.x + sx * STEER * dt, -LIMIT_X, LIMIT_X);
+  // p.y = clamp(p.y + sy * STEER * dt, -LIMIT_Y, LIMIT_Y);
+  // steering with inertia: the sideways velocity approaches its target smoothly (no sudden jumps)
+  const ks = 1 - Math.exp(-4 * dt);
+  vx += (sx * STEER - vx) * ks;
+  vy += (sy * STEER - vy) * ks;
+  p.x = clamp(p.x + vx * dt, -LIMIT_X, LIMIT_X);
+  p.y = clamp(p.y + vy * dt, -LIMIT_Y, LIMIT_Y);
   p.z -= speed * dt;                                     // always towards the planet
 
   // bank into the turn and pitch a little, smoothly (Week 9's 1 − e^(−6 dt))
   const k = 1 - Math.exp(-6 * dt);
-  ship.root.rotation.z += (-sx * 0.6 - ship.root.rotation.z) * k;
-  ship.root.rotation.x += ( sy * 0.25 - ship.root.rotation.x) * k;
+  // ship.root.rotation.z += (-sx * 0.6 - ship.root.rotation.z) * k;
+  // ship.root.rotation.x += ( sy * 0.25 - ship.root.rotation.x) * k;
+  ship.root.rotation.z += (-(vx / STEER) * 0.6 - ship.root.rotation.z) * k;
+  ship.root.rotation.x += ( (vy / STEER) * 0.25 - ship.root.rotation.x) * k;
   ship.update(gameTime, (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
   
     // ── G4: laser, with a limited fire rate ──
@@ -233,8 +252,13 @@ renderer.setAnimationLoop(() => {
                 + `planet ${Math.max(0, toPlanet - WIN_R).toFixed(0)} m`;
 
   // TEMPORARY camera: 12 m behind, 3 m above (the Bézier chase camera comes on Tuesday)
-  camera.position.set(p.x, p.y + 3, p.z + 12);
-  camera.lookAt(p.x, p.y, p.z - 10);
+  // camera.position.set(p.x, p.y + 3, p.z + 12);
+  // camera.lookAt(p.x, p.y, p.z - 10);
+
+  // ── S2: the camera, along Bézier curves (it moves during the intro, not while paused) ──
+  const camDt = (state === 'playing' || state === 'intro') ? realDt : 0;
+  rig.update(camDt);
+  if (state === 'intro' && rig.mode !== 'intro') setState('playing');   // intro finished → play
   sky.position.copy(camera.position); //moved from above
   renderer.render(scene, camera); 
 });
