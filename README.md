@@ -84,7 +84,7 @@ The ship, the asteroid shapes, the laser and the explosions are built in code.
 Tool: **Claude (Anthropic)**, used throughout the project as a tutor and pair programmer.
 
 - **What I asked:** explanations of every concept before using it (colour spaces, mipmaps and derivatives, the seam, depth precision, Bézier curves and C¹ continuity, PBR metalness and F0, PMREM, bloom passes); a step-by-step plan for the requirements; code for each step, which I typed in, ran and tested; debugging help. For debugging I sent screen recordings and screenshots, and it measured them frame by frame (for example the jumping chase camera, the abrupt steering, the jump at the intro hand-off, the dark ship after adding the environment map) and explained console errors (`ReferenceError` from a variable used before its declaration, a missing import).
-- **What I kept:** most of the structure and code it suggested, after testing each step in the game and tuning values myself (speeds, distances, camera times, light and reflection strengths, texture choices). I rejected or changed suggestions that did not work in the game (for example the first environment map was too dark, and a brighter planet-surface sky did not look like space).
+- **What I kept:** most of the structure and code it suggested, after testing each step in the game and tuning values myself (speeds, distances, camera times, light and reflection strengths, texture choices). I rejected or changed suggestions that did not work in the game.
 
 ## Files
 

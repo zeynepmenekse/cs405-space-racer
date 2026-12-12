@@ -29,7 +29,6 @@ function lumpyRock() {
 }
 
 export function makeAsteroids({ map, normalMap, roughnessMap }, count = 60) {
-  // const random = rng(405); //reset ile asterodileri eski konumuna getirebilmek için silindi, aşağıya taşındı
   const material = new THREE.MeshStandardNodeMaterial({ map, normalMap, roughnessMap, metalness: 0 });
   const mesh = new THREE.InstancedMesh(lumpyRock(), material, count);
   mesh.frustumCulled = false;                        // the instances are spread over 7 km
